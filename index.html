@@ -220,7 +220,7 @@ const APP = 'emergencias-pap';
 const DB = 'https://juegos-ups-default-rtdb.firebaseio.com';
 // Pega aquí la "apiKey" de la app web «Juegos UPS» (Firebase › Configuración del proyecto).
 // Solo la necesita el Panel docente para iniciar sesión. También puedes escribirla en el panel.
-const FIREBASE_API_KEY = '';
+const FIREBASE_API_KEY = 'AIzaSyAgo9Tu7c_RSFDnsL7MXVYsB5WSuzrbJxo';
 const $ = id => document.getElementById(id);
 const rnd = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -2106,10 +2106,10 @@ function tpRender() {
   b.innerHTML = `<div class="tp-login"><h3 style="margin-bottom:10px">Ingreso docente</h3>
    <label class="small">Correo</label><input id="tpE" value="bpalma@ups.edu.ec">
    <label class="small">Contraseña</label><input id="tpP" type="password">
-   <label class="small">apiKey de Firebase (app «Juegos UPS») — se guarda en este navegador</label><input id="tpK" value="${esc(apiKey())}" placeholder="AIza…">
+   <div style="${FIREBASE_API_KEY ? 'display:none' : ''}"><label class="small">apiKey de Firebase (app «Juegos UPS») — se guarda en este navegador</label><input id="tpK" value="${esc(apiKey())}" placeholder="AIza…"></div>
    <button class="btn teal" id="tpGo">Entrar</button><div id="tpM" class="small" style="margin-top:10px"></div></div>`;
   $('tpGo').addEventListener('click', async () => {
-   const k = $('tpK').value.trim(); if (k) localStorage.setItem('juegosUPSkey', k);
+   const k = FIREBASE_API_KEY || $('tpK').value.trim(); if (k && !FIREBASE_API_KEY) localStorage.setItem('juegosUPSkey', k);
    $('tpM').textContent = 'Verificando…';
    try {
     const r = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(k)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: $('tpE').value.trim(), password: $('tpP').value, returnSecureToken: true }) });
