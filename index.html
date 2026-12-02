@@ -1722,9 +1722,10 @@ function recorder(box, meta, cb) {
  box.querySelector('#rSend').addEventListener('click', async () => {
   if (!blob) return; const btn = box.querySelector('#rSend'); btn.disabled = true; msg('Enviando… no cierres esta ventana.');
   try {
-   const data = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(blob); });
+   const clean = new Blob([blob], { type: (blob.type || 'video/webm').split(';')[0] });
+   const data = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(clean); });
    const dur = Math.round((Date.now() - tStart) / 1000);
-   const id = await dbPost('videos', Object.assign({ nombre: me.name, grupo: me.group, sala: me.room, personaje: me.char, mime: blob.type, kb: Math.round(blob.size / 1024), seg: dur, ts: Date.now() }, meta));
+   const id = await dbPost('videos', Object.assign({ nombre: me.name, grupo: me.group, sala: me.room, personaje: me.char, mime: (blob.type || 'video/webm').split(';')[0], kb: Math.round(blob.size / 1024), seg: dur, ts: Date.now() }, meta));
    await dbPut('videodata/' + id, data);
    stopStream(); msg('<b style="color:#2e9e5b">✔ Video enviado al docente.</b>'); good(); setTimeout(() => cb(true, 'video'), 700);
   } catch (e) { btn.disabled = false; msg('<span style="color:#c0392b">No se pudo enviar (' + esc(e.message) + '). Revisa tu internet e intenta de nuevo, o escribe tu respuesta.</span>'); }
@@ -2140,7 +2141,18 @@ function tpRender() {
  $('tpCsv').addEventListener('click', tpCsv);
  b.querySelectorAll('[data-v]').forEach(x => x.addEventListener('click', async () => {
   const id = x.dataset.v, box = $('vb_' + id); box.innerHTML = '<span class="small">Cargando video…</span>';
-  try { const r = await fetch(`${DB}/apps/${APP}/videodata/${id}.json?auth=${tok}`); const d = await r.json(); if (!d) throw new Error('sin datos'); box.innerHTML = `<video controls src="${d}"></video><br><a class="small" href="${d}" download="${esc((tpData.videos[id].nombre || 'video').replace(/\s+/g, '_'))}_${id}.webm">Descargar</a>`; }
+  try {
+   const r = await fetch(`${DB}/apps/${APP}/videodata/${id}.json?auth=${tok}`); const d = await r.json(); if (!d) throw new Error('sin datos');
+   const blob = dataToBlob(d, (tpData.videos[id] || {}).mime);
+   const url = URL.createObjectURL(blob), ext = blob.type.includes('mp4') ? 'mp4' : 'webm';
+   const meta = tpData.videos[id] || {};
+   box.innerHTML = `<video controls playsinline preload="metadata"></video><br><a class="small" download="${esc((meta.nombre || 'video').replace(/\s+/g, '_'))}_${id}.${ext}">⬇ Descargar video (.${ext})</a>`;
+   const v = box.querySelector('video'); box.querySelector('a').href = url;
+   // Los .webm de Chrome no traen duración: se fuerza para que la barra funcione
+   v.addEventListener('loadedmetadata', () => { if (v.duration === Infinity || isNaN(v.duration)) { v.currentTime = 1e7; v.addEventListener('timeupdate', function f() { v.removeEventListener('timeupdate', f); v.currentTime = 0; }); } });
+   v.addEventListener('error', () => { box.insertAdjacentHTML('beforeend', '<div class="small" style="color:#c0392b">Este navegador no puede reproducir el formato (.' + ext + '). Ábrelo en Chrome o Edge, o descárgalo y míralo con VLC.</div>'); });
+   v.src = url;
+  }
   catch (e) { box.innerHTML = '<span class="small" style="color:#c0392b">No se pudo cargar: ' + esc(e.message) + '</span>'; }
  }));
  b.querySelectorAll('[data-dv]').forEach(x => x.addEventListener('click', async () => { if (!confirm('¿Eliminar este video?')) return; const id = x.dataset.dv; await fetch(`${DB}/apps/${APP}/videos/${id}.json?auth=${tok}`, { method: 'DELETE' }); await fetch(`${DB}/apps/${APP}/videodata/${id}.json?auth=${tok}`, { method: 'DELETE' }); tpLoad(); }));
@@ -2150,6 +2162,16 @@ function tpRender() {
   el.innerHTML = Object.entries(d || {}).map(([s, v]) => { const ps = Object.values(v.players || {}).filter(p => now - p.t < 15000); const st = v.world && v.world.st ? Object.keys(v.world.st).length : 0; return `<div style="background:#fff;border-radius:10px;padding:10px 14px;margin-bottom:8px"><b>Sala ${esc(s)}</b> · ${ps.length} conectados · ${st} emergencias con avance<br><span class="small">${ps.map(p => esc(p.n) + ' (' + p.s + ')').join(', ') || 'nadie conectado ahora'}</span> <button class="btn red" data-room="${esc(s)}" style="padding:4px 10px;font-size:12px;margin-left:8px">Reiniciar sala</button></div>`; }).join('') || 'No hay salas.';
   el.querySelectorAll('[data-room]').forEach(x => x.addEventListener('click', async () => { if (!confirm('¿Reiniciar el mundo de la sala ' + x.dataset.room + '?')) return; await fetch(`${DB}/multi/${APP}/${encodeURIComponent(x.dataset.room)}.json`, { method: 'DELETE' }); tpRender(); }));
  }).catch(() => { const el = $('salas'); if (el) el.textContent = 'No se pudieron leer las salas (revisa la regla "multi").'; });
+}
+function dataToBlob(d, metaMime) {
+ // Corrige los data URL con "codecs=vp8,opus": la coma del tipo rompía el video (pantalla negra)
+ const i = d.indexOf(';base64,');
+ const b64 = i >= 0 ? d.slice(i + 8) : d.slice(d.indexOf(',') + 1);
+ const head = d.slice(5, i >= 0 ? i : d.indexOf(','));
+ const mime = (metaMime || head || 'video/webm').split(';')[0] || 'video/webm';
+ const bin = atob(b64.replace(/\s/g, '')); const arr = new Uint8Array(bin.length);
+ for (let k = 0; k < bin.length; k++) arr[k] = bin.charCodeAt(k);
+ return new Blob([arr], { type: mime });
 }
 async function tpLoad() {
  const get = async p => { const r = await fetch(`${DB}/apps/${APP}/${p}.json?auth=${tok}`); if (r.status === 401) { tok = null; throw new Error('Sesión vencida'); } return r.json(); };
