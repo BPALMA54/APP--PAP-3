@@ -1224,27 +1224,51 @@ function applyRoom() {
  chat = room.chat || {};
  renderChat();
 }
-function connect() {
- if (!window.EventSource) { setNet(false); return; }
+let pollT = null, netReason = '';
+function ingestRoom(data) { room = data || {}; applyRoom(); setNet(true); }
+async function connect() {
+ // 1) Diagnóstico: ¿Firebase permite leer/escribir la sala?
+ let ok = false;
  try {
-  es = new EventSource(`${roomPath()}.json`);
-  const onPut = (ev, isPatch) => {
-   const d = JSON.parse(ev.data); if (!d) return;
-   const parts = d.path.split('/').filter(Boolean);
-   if (isPatch) { for (const k in d.data) setPath(room, parts.concat(k.split('/').filter(Boolean)), d.data[k]); }
-   else { if (!parts.length) room = d.data || {}; else setPath(room, parts, d.data); }
-   applyRoom(); setNet(true);
-  };
-  es.addEventListener('put', e => onPut(e, false));
-  es.addEventListener('patch', e => onPut(e, true));
-  es.addEventListener('auth_revoked', () => setNet(false));
-  es.addEventListener('cancel', () => { setNet(false, 'La sala online no tiene permisos (revisa las reglas de Firebase). Juegas en modo individual.'); es.close(); });
-  es.onerror = () => { if (!online) setNet(false); };
- } catch (e) { setNet(false); }
+  const w = await fetch(`${roomPath()}/players/${me.id}.json`, { method: 'PUT', body: JSON.stringify({ n: me.name, c: me.char, x: 0, z: 20, r: 0, a: 'idle', h: '', s: me.score, t: Date.now() }) });
+  if (w.status === 401 || w.status === 403) { netReason = 'perm'; }
+  else if (w.ok) { const r = await fetch(`${roomPath()}.json`); if (r.ok) { ok = true; ingestRoom(await r.json()); } else netReason = 'perm'; }
+  else netReason = 'http ' + w.status;
+ } catch (e) { netReason = 'red'; }
+ if (!ok) {
+  const msg = netReason === 'perm' ? '⚠ Sin permiso en Firebase: falta la regla "multi". Juegas en modo individual.' : '⚠ No hay conexión con Firebase (internet o red bloqueada). Modo individual.';
+  setNet(false); $('hNet').textContent = msg; toast(msg, '#c0392b');
+  setTimeout(connect, 20000); // reintenta
+  return;
+ }
+ // 2) Tiempo real por streaming; si la red lo bloquea, se usa sondeo
+ let streamOk = false;
+ if (window.EventSource) {
+  try {
+   es = new EventSource(`${roomPath()}.json`);
+   const onPut = (ev, isPatch) => {
+    const d = JSON.parse(ev.data); if (!d) return;
+    streamOk = true;
+    const parts = d.path.split('/').filter(Boolean);
+    if (isPatch) { for (const k in d.data) setPath(room, parts.concat(k.split('/').filter(Boolean)), d.data[k]); }
+    else { if (!parts.length) room = d.data || {}; else setPath(room, parts, d.data); }
+    applyRoom(); setNet(true);
+   };
+   es.addEventListener('put', e => onPut(e, false));
+   es.addEventListener('patch', e => onPut(e, true));
+   es.addEventListener('cancel', () => { streamOk = false; es.close(); startPoll(); });
+   es.onerror = () => { if (!streamOk) { es.close(); startPoll(); } };
+  } catch (e) { startPoll(); }
+ } else startPoll();
+ setTimeout(() => { if (!streamOk) { try { es && es.close(); } catch (e) { } startPoll(); } }, 6000);
+}
+function startPoll() {
+ if (pollT) return;
+ pollT = setInterval(async () => { try { const r = await fetch(`${roomPath()}.json`); if (r.ok) ingestRoom(await r.json()); } catch (e) { } }, 700);
 }
 function setNet(v, msg) {
  const was = online; online = v;
- $('hNet').textContent = v ? `🟢 Online · sala ${me.room}` : '⚪ Modo individual';
+ $('hNet').textContent = v ? `🟢 Online · sala ${me.room}${pollT ? ' (modo compatible)' : ''}` : '⚪ Modo individual';
  if (msg && was !== v) toast(msg, '#c0392b');
 }
 async function rput(path, val) {
@@ -2148,4 +2172,3 @@ window.__game = { me, STATIONS, player, get world() { return world; }, interact,
 </script>
 </body>
 </html>
-
